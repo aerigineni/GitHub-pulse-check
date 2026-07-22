@@ -57,13 +57,27 @@ User question ─▶ runAnalysis() server action
    > they'll shadow real values in `.env`. Put real secrets in `.env.local`
    > (git-ignored) or `.env`.
 
-2. **Create the ClickHouse schema:**
+2. **GitHub OAuth (lets any visitor connect their own account).**
+
+   Register an OAuth App at https://github.com/settings/developers:
+   - **Homepage URL:** `https://<your-app>.vercel.app`
+   - **Authorization callback URL:** `https://<your-app>.vercel.app/api/auth/callback`
+     (add `http://localhost:3000/api/auth/callback` too, or a second app, for local dev)
+
+   Put the client id/secret in `GITHUB_OAUTH_CLIENT_ID` / `GITHUB_OAUTH_CLIENT_SECRET`.
+   Each signed-in visitor's token is stored in an httpOnly cookie and used for
+   listing their repos and syncing (including private repos). The optional
+   `GITHUB_ACCESS_TOKEN` is only a fallback for public-repo syncing before
+   anyone connects. The callback URL is derived from the request origin, so the
+   same code works locally and on Vercel.
+
+3. **Create the ClickHouse schema:**
 
    ```bash
    npm run db:setup
    ```
 
-3. **Run the app + background worker (two terminals):**
+4. **Run the app + background worker (two terminals):**
 
    ```bash
    npm run dev          # Next.js on http://localhost:3000
@@ -72,12 +86,28 @@ User question ─▶ runAnalysis() server action
 
 ## Using it
 
-1. Enter a repo (`owner/name`) in the header — default is `facebook/react`.
+1. Click **Connect GitHub** to sign in with your own account (optional — you can
+   also just type any public `owner/name`). Connected users get a repo picker
+   and can analyze their private repos.
 2. Ask something, e.g. _"Who carried the team this week and where are our
-   bottlenecks?"_
+   bottlenecks?"_ or a targeted _"show me @alice's hotspots"_.
 3. If the repo has no data yet, the agent offers a one-click **Sync** that runs
    the Trigger.dev job, polls `/api/status?repo=…`, and auto-renders the
    dashboard when data lands.
+
+## Deploying to Vercel
+
+1. Set all env vars in the Vercel project (ClickHouse, `TRIGGER_SECRET_KEY`,
+   `GITHUB_OAUTH_CLIENT_ID` / `_SECRET`, optional `GITHUB_ACCESS_TOKEN`).
+2. Point the OAuth App's callback at `https://<your-app>.vercel.app/api/auth/callback`.
+3. Deploy the background task to Trigger.dev cloud so syncs run in production:
+
+   ```bash
+   npm run trigger:deploy
+   ```
+
+   (In production the app triggers the deployed task — `trigger.dev dev` is only
+   for local development.)
 
 ## Scripts
 

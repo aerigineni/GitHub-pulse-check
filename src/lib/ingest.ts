@@ -5,6 +5,12 @@ import { clickhouseClient } from "./clickhouse";
 export interface IngestOptions {
   owner: string;
   repo: string;
+  /**
+   * GitHub token to authenticate with. Passed through from the triggering
+   * request (the connected visitor's OAuth token). Falls back to the server's
+   * GITHUB_ACCESS_TOKEN when omitted.
+   */
+  token?: string;
   /** Max commits to ingest (paginated, 100/page). Default 300. */
   maxCommits?: number;
   /** Max PRs to ingest (state=all, newest first). Default 100. */
@@ -56,7 +62,9 @@ export async function ingestRepository(
   if (!owner || !repo) throw new Error("Both `owner` and `repo` are required.");
 
   const repository = `${owner}/${repo}`;
-  const octokit = new Octokit({ auth: process.env.GITHUB_ACCESS_TOKEN });
+  const octokit = new Octokit({
+    auth: opts.token ?? process.env.GITHUB_ACCESS_TOKEN,
+  });
   const counts: IngestCounts = { commits: 0, fileChanges: 0, prs: 0, reviews: 0 };
 
   // ---------------- PART 1: commits -> github_commits ----------------

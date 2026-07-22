@@ -1,8 +1,17 @@
 "use server";
 
 import { Octokit } from "@octokit/rest";
+import { cookies } from "next/headers";
 import { githubSyncTask } from "../trigger/githubSync";
 import { routeQuery } from "../lib/router";
+import {
+  getSessionToken,
+  getSessionLogin,
+  getEffectiveToken,
+  isOAuthConfigured,
+  GH_TOKEN_COOKIE,
+  GH_LOGIN_COOKIE,
+} from "../lib/auth";
 import {
   getSummary,
   getContributors,
@@ -46,10 +55,22 @@ export async function startRepositorySync(
     };
   }
 
+  // Use the visitor's token if connected (needed for their private repos),
+  // else the shared server token (enough for public repos).
+  const token = await getEffectiveToken();
+  if (!token) {
+    return {
+      success: false,
+      error:
+        "Connect your GitHub account (or set GITHUB_ACCESS_TOKEN) before syncing.",
+    };
+  }
+
   try {
     const handle = await githubSyncTask.trigger({
       owner: parsed.owner,
       repo: parsed.repo,
+      token,
     });
     return {
       success: true,
@@ -76,19 +97,45 @@ export interface RepoItem {
   updated_at: string | null;
 }
 
+export interface AuthStatus {
+  connected: boolean;
+  login: string | null;
+  oauthConfigured: boolean;
+}
+
+/** Report whether the current visitor has connected their GitHub account. */
+export async function getAuthStatus(): Promise<AuthStatus> {
+  const token = await getSessionToken();
+  const login = await getSessionLogin();
+  return {
+    connected: Boolean(token),
+    login: login || null,
+    oauthConfigured: isOAuthConfigured(),
+  };
+}
+
+/** Clear the current visitor's GitHub session. */
+export async function disconnectGitHub(): Promise<void> {
+  const store = await cookies();
+  store.delete(GH_TOKEN_COOKIE);
+  store.delete(GH_LOGIN_COOKIE);
+}
+
 /**
- * List the repositories owned/accessible by the account behind
- * GITHUB_ACCESS_TOKEN — so the UI can offer real repos to pick from instead of
- * typing them. Includes private repos (the same token is used for syncing).
+ * List the repositories for the *connected* GitHub account (via the visitor's
+ * OAuth session token). We intentionally do NOT fall back to the shared server
+ * token here — otherwise every anonymous visitor would see the deployer's
+ * private repo names. Syncing public repos still works without connecting.
  */
 export async function listMyRepos(): Promise<{
   repos: RepoItem[];
   login?: string;
+  needsAuth?: boolean;
   error?: string;
 }> {
-  const token = process.env.GITHUB_ACCESS_TOKEN;
+  const token = await getSessionToken();
   if (!token) {
-    return { repos: [], error: "GITHUB_ACCESS_TOKEN is not set in your env." };
+    return { repos: [], needsAuth: true };
   }
 
   try {
@@ -97,7 +144,7 @@ export async function listMyRepos(): Promise<{
       octokit.users.getAuthenticated(),
       octokit.repos.listForAuthenticatedUser({
         sort: "updated",
-        per_page: 30,
+        per_page: 50,
         affiliation: "owner,collaborator,organization_member",
       }),
     ]);
@@ -118,7 +165,7 @@ export async function listMyRepos(): Promise<{
     return {
       repos: [],
       error:
-        "Could not list your repos. Check that GITHUB_ACCESS_TOKEN is valid and has 'repo' scope.",
+        "Could not list your repos. Try reconnecting your GitHub account.",
     };
   }
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useEffect } from "react";
+import { useRef, useState, useEffect, useCallback } from "react";
 import {
   Activity,
   Send,
@@ -15,9 +15,18 @@ import {
   Home as HomeIcon,
   ChevronDown,
   ArrowRight,
+  LogIn,
+  LogOut,
+  UserRound,
 } from "lucide-react";
-import { runAnalysis, startRepositorySync, listMyRepos } from "./actions";
-import type { RepoItem } from "./actions";
+import {
+  runAnalysis,
+  startRepositorySync,
+  listMyRepos,
+  getAuthStatus,
+  disconnectGitHub,
+} from "./actions";
+import type { RepoItem, AuthStatus } from "./actions";
 import { Dashboard } from "../components/Dashboard";
 import type { DashboardPayload } from "../lib/types";
 
@@ -56,22 +65,53 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  // Repos from the authenticated GitHub account (via GITHUB_ACCESS_TOKEN).
+  // Connected GitHub account + its repositories.
+  const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [myRepos, setMyRepos] = useState<RepoItem[]>([]);
   const [myLogin, setMyLogin] = useState<string | null>(null);
   const [reposLoading, setReposLoading] = useState(true);
   const [reposError, setReposError] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+
+  const loadAccount = useCallback(async () => {
+    setReposLoading(true);
+    try {
+      const [status, reposRes] = await Promise.all([
+        getAuthStatus(),
+        listMyRepos(),
+      ]);
+      setAuth(status);
+      setMyRepos(reposRes.repos);
+      setMyLogin(reposRes.login ?? status.login ?? null);
+      setReposError(reposRes.error ?? null);
+    } catch {
+      setReposError("Failed to load your account.");
+    } finally {
+      setReposLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    listMyRepos()
-      .then((res) => {
-        setMyRepos(res.repos);
-        setMyLogin(res.login ?? null);
-        if (res.error) setReposError(res.error);
-      })
-      .catch(() => setReposError("Failed to load your repositories."))
-      .finally(() => setReposLoading(false));
-  }, []);
+    loadAccount();
+    // Surface the OAuth redirect result, then clean the URL.
+    const params = new URLSearchParams(window.location.search);
+    const a = params.get("auth");
+    if (a === "error")
+      setAuthNotice("GitHub connection failed. Please try again.");
+    else if (a === "unconfigured")
+      setAuthNotice(
+        "GitHub OAuth isn't configured on this deployment (set GITHUB_OAUTH_CLIENT_ID / _SECRET)."
+      );
+    if (a) window.history.replaceState({}, "", "/");
+  }, [loadAccount]);
+
+  async function disconnect() {
+    await disconnectGitHub();
+    setMyRepos([]);
+    setMyLogin(null);
+    setMessages([]);
+    await loadAccount();
+  }
 
   useEffect(() => {
     scrollRef.current?.scrollTo({
@@ -209,6 +249,30 @@ export default function Home() {
           </button>
 
           <div className="flex items-center gap-2">
+            {auth?.connected ? (
+              <div className="flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-2 text-sm">
+                <UserRound className="h-4 w-4 text-emerald-400" />
+                <span className="max-w-[8rem] truncate">
+                  @{auth.login ?? myLogin ?? "connected"}
+                </span>
+                <button
+                  onClick={disconnect}
+                  title="Disconnect GitHub"
+                  className="ml-1 text-muted-foreground transition hover:text-foreground"
+                >
+                  <LogOut className="h-4 w-4" />
+                </button>
+              </div>
+            ) : (
+              <a
+                href="/api/auth/login"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3 py-2 text-sm font-medium text-primary-foreground transition hover:opacity-90"
+                title="Connect your GitHub account"
+              >
+                <LogIn className="h-4 w-4" />
+                <span className="hidden sm:inline">Connect GitHub</span>
+              </a>
+            )}
             {messages.length > 0 && (
               <button
                 onClick={goHome}
@@ -231,6 +295,18 @@ export default function Home() {
       {/* Conversation */}
       <main ref={scrollRef} className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-6xl px-4 py-6">
+          {authNotice && (
+            <div className="mb-4 flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span className="flex-1">{authNotice}</span>
+              <button
+                onClick={() => setAuthNotice(null)}
+                className="text-amber-300/70 hover:text-amber-200"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
           {messages.length === 0 ? (
             <EmptyState
               repo={repo}
@@ -240,6 +316,7 @@ export default function Home() {
               myLogin={myLogin}
               reposLoading={reposLoading}
               reposError={reposError}
+              connected={Boolean(auth?.connected)}
             />
           ) : (
             <div className="space-y-6">
@@ -412,6 +489,7 @@ function EmptyState({
   myLogin,
   reposLoading,
   reposError,
+  connected,
 }: {
   repo: string;
   onPickRepo: (r: string) => void;
@@ -420,6 +498,7 @@ function EmptyState({
   myLogin: string | null;
   reposLoading: boolean;
   reposError: string | null;
+  connected: boolean;
 }) {
   return (
     <div className="mx-auto max-w-3xl pt-10 text-center">
@@ -451,8 +530,21 @@ function EmptyState({
 
         {reposLoading ? (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" /> Loading repos from
-            GitHub…
+            <Loader2 className="h-4 w-4 animate-spin" /> Loading…
+          </div>
+        ) : !connected ? (
+          <div className="flex flex-col items-start gap-3 text-sm text-muted-foreground">
+            <span>
+              Connect your GitHub account to browse and analyze your own
+              repositories (public &amp; private).
+            </span>
+            <a
+              href="/api/auth/login"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition hover:opacity-90"
+            >
+              <LogIn className="h-4 w-4" />
+              Connect GitHub
+            </a>
           </div>
         ) : reposError ? (
           <div className="flex items-start gap-2 text-sm text-amber-300">
@@ -461,7 +553,7 @@ function EmptyState({
           </div>
         ) : myRepos.length === 0 ? (
           <div className="text-sm text-muted-foreground">
-            No repositories found for this token.
+            No repositories found for this account.
           </div>
         ) : (
           <div className="grid max-h-64 gap-1.5 overflow-y-auto sm:grid-cols-2">
