@@ -1,1 +1,5 @@
+GitHub Pulse Check is an AI chat agent built around the principle of "Beyond the Wall of Text." Instead of returning paragraphs, it converts user queries about team productivity, PR bottlenecks, and code hotspots into dynamic, interactive dashboards and visual heatmaps. By pairing ClickHouse's speed with Trigger.dev's async pipelines, it delivers instant codebase intelligence on demand.
 
+ClickHouse acts as the high-performance analytical engine, storing millions of GitHub commits, pull request events, and file change metrics using MergeTree tables. It executes rapid time-series aggregations and complex SQL analytical queries in milliseconds, powering the agent's real-time visual charts, team leaderboards, and commit heatmaps.
+
+Trigger.dev manages the asynchronous background orchestration pipeline. When a user connects a repository, Trigger.dev tasks handle rate-limited paginated fetching from the GitHub API and reliably stream/batch the commit and PR records directly into ClickHouse without blocking the frontend application or timing out serverless routes.
